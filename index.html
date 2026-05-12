@@ -1,0 +1,457 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>커패시터 충전 다이나믹스 — RC Circuit</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{background:#0f1117;display:flex;align-items:center;justify-content:center;min-height:100vh;font-family:sans-serif}
+#wrap{width:680px;background:#0f1117;user-select:none}
+#stage{position:relative;width:680px;height:400px;overflow:hidden}
+canvas{display:block;width:680px;height:400px}
+#start-scr{position:absolute;top:0;left:0;width:680px;height:400px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;background:#0f1117;z-index:30}
+#start-scr.gone{display:none}
+#end-scr{position:absolute;top:0;left:0;width:680px;height:400px;display:none;flex-direction:column;align-items:center;justify-content:center;gap:20px;background:rgba(15,17,23,0.93);z-index:30}
+#end-scr.show{display:flex}
+.big-play{width:72px;height:72px;border-radius:50%;border:2px solid #4ade80;background:rgba(74,222,128,0.1);color:#4ade80;font-size:32px;cursor:pointer}
+.big-play:hover{background:rgba(74,222,128,0.22)}
+.hint{color:rgba(255,255,255,0.4);font-size:13px}
+.end-msg{color:rgba(255,255,255,0.7);font-size:15px}
+.replay-btn{padding:10px 30px;border-radius:8px;border:1.5px solid #4ade80;background:rgba(74,222,128,0.12);color:#4ade80;font-size:14px;cursor:pointer}
+.replay-btn:hover{background:rgba(74,222,128,0.25)}
+.fbtn{position:absolute;z-index:20;padding:6px 14px;border-radius:7px;border:1px solid rgba(74,222,128,0.6);background:rgba(74,222,128,0.1);color:#4ade80;font-size:12px;cursor:pointer;white-space:nowrap;display:none}
+.fbtn:hover{background:rgba(74,222,128,0.22)}
+.fbtn.show{display:block}
+#next1{right:14px;bottom:46px}
+#next2{right:14px;top:14px}
+#end3{left:10px;bottom:52px}
+#bar{display:flex;align-items:center;gap:10px;padding:7px 14px;background:rgba(255,255,255,0.04);border-top:0.5px solid rgba(255,255,255,0.1);min-height:40px}
+#bar label{font-size:12px;color:rgba(255,255,255,0.55);white-space:nowrap}
+#bar input[type=range]{flex:1;accent-color:#4ade80}
+#bar .rv{font-size:12px;font-weight:600;color:#fff;min-width:40px;text-align:right}
+.ibtn{background:rgba(255,255,255,0.08);border:0.5px solid rgba(255,255,255,0.25);color:#fff;border-radius:6px;padding:5px 12px;font-size:12px;cursor:pointer;white-space:nowrap}
+.ibtn:hover{background:rgba(255,255,255,0.16)}
+.ibtn.on{background:rgba(74,222,128,0.15);border-color:rgba(74,222,128,0.55);color:#4ade80}
+/* title bar */
+#titlebar{padding:10px 16px;display:flex;align-items:center;gap:10px;border-bottom:0.5px solid rgba(255,255,255,0.08)}
+#titlebar span{font-size:14px;font-weight:600;color:rgba(255,255,255,0.85)}
+#titlebar small{font-size:11px;color:rgba(255,255,255,0.35)}
+</style>
+</head>
+<body>
+<div id="wrap">
+  <div id="titlebar">
+    <span>⚡ 커패시터 충전 다이나믹스</span>
+    <small>RC Circuit — Interactive Animation</small>
+  </div>
+  <div id="stage">
+    <canvas id="cv" width="680" height="400"></canvas>
+    <div id="start-scr">
+      <button class="big-play" id="startBtn">▶</button>
+      <span class="hint">재생 버튼을 눌러 시작하세요</span>
+    </div>
+    <div id="end-scr">
+      <span class="end-msg">애니메이션 완료</span>
+      <button class="replay-btn" id="replayBtn">↺ Replay</button>
+    </div>
+    <button class="fbtn" id="next1" onclick="goTab(2)">다음 → 수식 유도</button>
+    <button class="fbtn" id="next2" onclick="goTab(3)">다음 → 충전/방전</button>
+    <button class="fbtn" id="end3" onclick="endAnim()">■ 종료</button>
+  </div>
+  <div id="bar"></div>
+</div>
+
+<script>
+(function(){
+const cv=document.getElementById('cv');
+const ctx=cv.getContext('2d');
+const W=680,H=400;
+
+let tab=0,playing=false,t=0,RC=1.0;
+let openT=0;
+const OPEN_DUR=4.5;
+const N=16;
+const posP=Array.from({length:N},(_,i)=>i/N);
+const negP=Array.from({length:N},(_,i)=>i/N);
+let lastDT=0,lastTS=null;
+
+document.getElementById('startBtn').onclick=function(){
+  document.getElementById('start-scr').classList.add('gone');
+  startOpening();
+};
+document.getElementById('replayBtn').onclick=function(){
+  document.getElementById('end-scr').classList.remove('show');
+  startOpening();
+};
+function startOpening(){
+  tab=0;openT=0;t=0;lastTS=null;playing=true;
+  hideAllFBtns();buildBar();
+  requestAnimationFrame(frame);
+}
+window.goTab=function(n){
+  hideAllFBtns();tab=n;t=0;lastTS=null;playing=true;
+  buildBar();requestAnimationFrame(frame);
+};
+function hideAllFBtns(){
+  ['next1','next2','end3'].forEach(id=>document.getElementById(id).classList.remove('show'));
+}
+window.endAnim=function(){
+  playing=false;hideAllFBtns();
+  document.getElementById('end-scr').classList.add('show');
+};
+
+function buildBar(){
+  const bar=document.getElementById('bar');
+  if(tab===1){
+    bar.innerHTML=`<label>τ = RC</label>
+      <input type="range" id="rcS" min="0.3" max="3" step="0.1" value="${RC}">
+      <span class="rv" id="rcV">${RC.toFixed(1)} s</span>
+      <button class="ibtn on" id="ppB" onclick="tp()">⏸ 일시정지</button>
+      <button class="ibtn" onclick="rt()">↺ 재시작</button>`;
+    document.getElementById('rcS').oninput=function(){
+      RC=parseFloat(this.value);document.getElementById('rcV').textContent=RC.toFixed(1)+' s';
+      if(!playing)draw();
+    };
+  } else if(tab===2){
+    bar.innerHTML=`<span style="color:rgba(255,255,255,0.38);font-size:12px">수식이 순서대로 나타납니다</span>
+      <button class="ibtn on" id="ppB" onclick="tp()">⏸ 일시정지</button>
+      <button class="ibtn" onclick="rt()">↺ 재시작</button>`;
+  } else if(tab===3){
+    bar.innerHTML=`<label>τ = RC</label>
+      <input type="range" id="rcS3" min="0.3" max="3" step="0.1" value="${RC}">
+      <span class="rv" id="rcV3">${RC.toFixed(1)} s</span>
+      <button class="ibtn on" id="ppB" onclick="tp()">⏸ 일시정지</button>
+      <button class="ibtn" onclick="rt()">↺ 재시작</button>`;
+    document.getElementById('rcS3').oninput=function(){
+      RC=parseFloat(this.value);document.getElementById('rcV3').textContent=RC.toFixed(1)+' s';
+      if(!playing)draw();
+    };
+  } else { bar.innerHTML=''; }
+}
+window.tp=function(){
+  playing=!playing;
+  const b=document.getElementById('ppB');
+  if(b){b.textContent=playing?'⏸ 일시정지':'▶ 재생';b.className='ibtn'+(playing?' on':'');}
+  if(playing){lastTS=null;requestAnimationFrame(frame);}
+};
+window.rt=function(){t=0;if(!playing)draw();};
+
+function frame(ts){
+  if(!playing)return;
+  const dt=lastTS===null?0.016:Math.min((ts-lastTS)/1000,0.05);
+  lastTS=ts;lastDT=dt;
+  if(tab===0){
+    openT+=dt;
+    if(openT>=OPEN_DUR){
+      openT=OPEN_DUR;tab=1;t=0;
+      buildBar();
+      document.getElementById('next1').classList.add('show');
+    }
+  } else {
+    t+=dt;
+    if(tab===1&&t>12)t=0;
+    if(tab===2&&t>8)t=8;
+    if(tab===3&&t>20)t=0;
+    if(tab===2&&t>7.2)document.getElementById('next2').classList.add('show');
+    if(tab===3&&t>1.0)document.getElementById('end3').classList.add('show');
+  }
+  draw();
+  if(playing)requestAnimationFrame(frame);
+}
+
+function lerp(a,b,x){return a+(b-a)*Math.max(0,Math.min(1,x));}
+function ease(x){x=Math.max(0,Math.min(1,x));return x<0.5?2*x*x:1-Math.pow(-2*x+2,2)/2;}
+function easeInOut(x){x=Math.max(0,Math.min(1,x));return x*x*(3-2*x);}
+function clamp(v,a,b){return Math.max(a,Math.min(b,v));}
+function wl(x1,y1,x2,y2){ctx.beginPath();ctx.moveTo(x1,y1);ctx.lineTo(x2,y2);ctx.stroke();}
+
+function draw(){
+  ctx.clearRect(0,0,W,H);
+  ctx.fillStyle='#0f1117';ctx.fillRect(0,0,W,H);
+  if(tab===0)drawOpen();
+  else if(tab===1)drawPhys();
+  else if(tab===2)drawDeriv();
+  else drawGraph();
+  if(tab>=1){
+    ctx.save();
+    ctx.font='bold 17px serif';ctx.fillStyle='rgba(255,255,255,0.8)';
+    ctx.textAlign='right';ctx.textBaseline='top';
+    ctx.fillText('Q = CV',W-12,10);
+    ctx.restore();
+  }
+}
+
+/* ══ OPENING ══════════════════════════════════════════════
+   textAlign 항상 'left' 고정.
+   텍스트 좌상단 앵커를 직접 보간 → 경로 자연스러움
+═════════════════════════════════════════════════════════ */
+function drawOpen(){
+  const fadeA=ease(clamp(openT/0.7,0,1));
+  const moveP=easeInOut(clamp((openT-2.0)/2.5,0,1));
+
+  const bigSz=88, smallSz=17;
+  const sz=lerp(bigSz,smallSz,moveP);
+
+  ctx.save();
+  ctx.font='bold '+bigSz+'px serif';
+  const bigW=ctx.measureText('Q = CV').width;
+  ctx.font='bold '+smallSz+'px serif';
+  const smallW=ctx.measureText('Q = CV').width;
+  ctx.font='bold '+Math.round(sz)+'px serif';
+
+  // 시작 anchor: 화면 중앙 기준 텍스트 좌상단
+  const startX=W/2-bigW/2;
+  const startY=H/2-bigSz*0.6;
+  // 끝 anchor: 우측 상단 마진
+  const endX=W-12-smallW;
+  const endY=10-smallSz*0.1;
+
+  const curX=lerp(startX,endX,moveP);
+  const curY=lerp(startY,endY,moveP);
+
+  ctx.globalAlpha=fadeA;
+  ctx.fillStyle='#ffffff';
+  ctx.textAlign='left';
+  ctx.textBaseline='top';
+  ctx.fillText('Q = CV',curX,curY);
+  ctx.restore();
+}
+
+/* ══ PHYSICS ══════════════════════════════════════════════ */
+function drawPhys(){
+  const dt=lastDT;
+  const decay=Math.exp(-t/RC),charge=1-decay,speed=2.8*decay+0.08;
+  const bx=68,midY=H/2,topY=midY-68,botY=midY+68,resX=190,capX=305;
+
+  ctx.save();ctx.globalAlpha=0.09*charge;
+  ctx.fillStyle='#4ade80';ctx.beginPath();ctx.arc(capX,midY,42,0,Math.PI*2);ctx.fill();ctx.restore();
+
+  ctx.strokeStyle='rgba(255,255,255,0.2)';ctx.lineWidth=2;
+  wl(bx,topY,capX,topY);wl(bx,botY,capX,botY);wl(bx,topY,bx,botY);
+  wl(capX,topY,capX,midY-21);wl(capX,midY+21,capX,botY);
+
+  drawBat(bx,midY);drawRes(resX,topY);drawCap(capX,midY,charge);
+
+  ctx.save();ctx.globalAlpha=clamp(decay,0.06,1);
+  ctx.strokeStyle='#fbbf24';ctx.lineWidth=1.5+7*decay;
+  wl(resX-46,topY-15,resX+46,topY-15);
+  ctx.fillStyle='#fbbf24';
+  ctx.beginPath();ctx.moveTo(resX+46,topY-15);ctx.lineTo(resX+36,topY-22);ctx.lineTo(resX+36,topY-8);ctx.closePath();ctx.fill();
+  ctx.font='bold 12px sans-serif';ctx.fillStyle='#fbbf24';ctx.textAlign='center';
+  ctx.fillText('i(t)',resX,topY-28);ctx.restore();
+
+  for(let i=0;i<N;i++){
+    posP[i]=(posP[i]+speed*dt*0.33)%1;negP[i]=(negP[i]+speed*dt*0.33)%1;
+    const pa=clamp(0.12+0.88*decay,0,1);
+    pdot(lerp(bx+10,capX-24,posP[i]),topY,4,'#f87171','+',pa);
+    pdot(lerp(capX-24,bx+10,negP[i]),botY,4,'#60a5fa','−',pa);
+  }
+
+  const BX=356,BY=H/2-115,BH=230,BW=38,CX=BX+62;
+  ctx.strokeStyle='#3b82f6';ctx.lineWidth=1.5;ctx.strokeRect(BX,BY,BW,BH);
+  ctx.fillStyle='rgba(59,130,246,0.5)';ctx.fillRect(BX+1,BY+1,BW-2,BH-2);
+  ftxt('V_b','#93c5fd',BX+BW/2,BY-16,'center',13,true);
+  ftxt('Battery','rgba(255,255,255,0.4)',BX+BW/2,BY+BH+10,'center',10);
+
+  ctx.strokeStyle='#22c55e';ctx.lineWidth=1.5;ctx.strokeRect(CX,BY,BW,BH);
+  const chH=BH*charge;
+  ctx.fillStyle='rgba(34,197,94,0.7)';ctx.fillRect(CX+1,BY+BH-chH,BW-2,chH);
+  ftxt('V_c','#86efac',CX+BW/2,BY-16,'center',13,true);
+  ftxt('Capacitor','rgba(255,255,255,0.4)',CX+BW/2,BY+BH+10,'center',10);
+
+  const RE=CX+BW+12,tf=BY,bf=BY+BH-chH;
+  if(chH<BH-2){
+    ctx.strokeStyle='#fbbf24';ctx.lineWidth=1.2;
+    ctx.beginPath();ctx.moveTo(RE,tf);ctx.lineTo(RE+5,tf);ctx.moveTo(RE+5,tf);
+    ctx.lineTo(RE+5,bf);ctx.moveTo(RE+5,bf);ctx.lineTo(RE,bf);ctx.stroke();
+    ftxt('ΔV','#fbbf24',RE+9,(tf+bf)/2-8,'left',12,true);
+    ftxt(Math.round(100*decay)+'%','#fbbf24',RE+9,(tf+bf)/2+7,'left',11);
+  }
+  ftxt('충전: '+Math.round(100*charge)+'%','#4ade80',BX,BY+BH+30,'left',12,true);
+  ftxt('t='+t.toFixed(1)+'s  τ='+RC.toFixed(1)+'s','rgba(255,255,255,0.28)',10,H-9,'left',11);
+}
+function drawBat(x,y){
+  ctx.strokeStyle='#60a5fa';ctx.lineWidth=2;ctx.strokeRect(x-11,y-22,22,44);
+  ctx.fillStyle='rgba(59,130,246,0.18)';ctx.fillRect(x-10,y-21,20,42);
+  ctx.strokeStyle='#93c5fd';ctx.lineWidth=2.5;wl(x-17,y+4,x-17,y-4);wl(x+17,y+10,x+17,y-10);
+  ctx.fillStyle='#93c5fd';ctx.font='bold 11px sans-serif';ctx.textAlign='center';
+  ctx.fillText('+',x+26,y+5);ctx.fillText('−',x-27,y+5);
+}
+function drawRes(x,y){
+  const pts=[[-40,0],[-30,-11],[-18,11],[-6,-11],[6,11],[18,-11],[30,11],[40,0]];
+  ctx.beginPath();ctx.moveTo(x+pts[0][0],y+pts[0][1]);
+  for(let i=1;i<pts.length;i++)ctx.lineTo(x+pts[i][0],y+pts[i][1]);
+  ctx.strokeStyle='#fb923c';ctx.lineWidth=2.5;ctx.stroke();
+  ctx.fillStyle='#fdba74';ctx.font='11px sans-serif';ctx.textAlign='center';ctx.fillText('R',x,y+21);
+}
+function drawCap(x,y,c){
+  const ph=44;
+  ctx.fillStyle='#4ade80';ctx.fillRect(x-23,y-ph/2,5,ph);ctx.fillRect(x+19,y-ph/2,5,ph);
+  ctx.fillStyle=`rgba(248,113,113,${0.1+0.75*c})`;ctx.fillRect(x-23,y-ph/2,5,ph);
+  ctx.fillStyle=`rgba(96,165,250,${0.1+0.75*c})`;ctx.fillRect(x+19,y-ph/2,5,ph);
+  ctx.fillStyle='#f87171';ctx.font='bold 12px sans-serif';ctx.textAlign='center';
+  ctx.fillText('+',x-15,y+4);ctx.fillStyle='#60a5fa';ctx.fillText('−',x+13,y+4);
+}
+function pdot(x,y,r,col,ch,a){
+  ctx.save();ctx.globalAlpha=a;ctx.fillStyle=col;
+  ctx.beginPath();ctx.arc(x,y,r,0,Math.PI*2);ctx.fill();
+  ctx.fillStyle='#fff';ctx.font='bold 8px sans-serif';ctx.textAlign='center';ctx.textBaseline='middle';
+  ctx.fillText(ch,x,y);ctx.restore();
+}
+
+/* ══ DERIVATION ══════════════════════════════════════════ */
+const LEQS=[
+  {s:0.0,tx:'1.  KVL:  V_b − V_c = iR',      col:'#e2e8f0'},
+  {s:0.7,tx:'2.  V_b − q/C  =  R·(dq/dt)',   col:'#e2e8f0'},
+  {s:1.4,tx:'3.  dq/dt = (1/R)(V_b − q/C)',  col:'#93c5fd'},
+  {s:2.1,tx:'4.  dq / (CV_b−q) = dt/RC',     col:'#93c5fd'},
+];
+const REQS=[
+  {s:2.9,tx:'5.  ∫ dq/(CV_b−q) = ∫ dt/RC',  col:'#86efac'},
+  {s:3.7,tx:'6.  −ln(CV_b−q) = t/RC + k',   col:'#86efac'},
+];
+const FEQS=[
+  {s:4.6,tx:'q(t) = CV_b ( 1 − e^(−t/RC) )',col:'#4ade80'},
+  {s:5.7,tx:'τ  =  RC   ← 시상수',            col:'#fbbf24'},
+];
+function drawDeriv(){
+  LEQS.forEach((eq,i)=>{
+    const a=ease(clamp((t-eq.s)/0.45,0,1));if(a<=0)return;
+    ctx.save();ctx.globalAlpha=a;ctx.fillStyle=eq.col;ctx.font='19px monospace';
+    ctx.textAlign='left';ctx.textBaseline='top';ctx.fillText(eq.tx,22,30+i*58);ctx.restore();
+  });
+  REQS.forEach((eq,i)=>{
+    const a=ease(clamp((t-eq.s)/0.45,0,1));if(a<=0)return;
+    ctx.save();ctx.globalAlpha=a;ctx.fillStyle=eq.col;ctx.font='19px monospace';
+    ctx.textAlign='left';ctx.textBaseline='top';ctx.fillText(eq.tx,W/2+8,30+i*62);ctx.restore();
+  });
+  FEQS.forEach((eq,i)=>{
+    const a=ease(clamp((t-eq.s)/0.55,0,1));if(a<=0)return;
+    const fy=H-102+i*50;
+    ctx.save();ctx.globalAlpha=a;
+    if(i===0){
+      ctx.fillStyle='rgba(74,222,128,0.10)';ctx.fillRect(12,fy-14,W-24,44);
+      ctx.strokeStyle='#4ade80';ctx.lineWidth=1.5;ctx.strokeRect(12,fy-14,W-24,44);
+    } else {
+      ctx.fillStyle='rgba(251,191,36,0.08)';ctx.fillRect(12,fy-10,W-24,38);
+      ctx.strokeStyle='#fbbf24';ctx.lineWidth=1.2;ctx.strokeRect(12,fy-10,W-24,38);
+    }
+    ctx.fillStyle=eq.col;ctx.font='bold 23px monospace';
+    ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillText(eq.tx,W/2,fy+8);ctx.restore();
+  });
+  ftxt('t='+t.toFixed(1)+'s','rgba(255,255,255,0.22)',10,H-9,'left',11);
+}
+
+/* ══ GRAPH ═══════════════════════════════════════════════ */
+const X_MAX_S=6;
+function drawGraph(){
+  const tau=RC;
+  const eqLines=[
+    {tx:'충전 (Charging)',        col:'rgba(255,255,255,0.6)',sm:true},
+    {tx:'q(t) = CV·(1−e⁻ᵗ/ᴿᶜ)', col:'#4ade80'},
+    {tx:'',col:''},
+    {tx:'방전 (Discharging)',     col:'rgba(255,255,255,0.6)',sm:true},
+    {tx:'q(t) = Q₀·e⁻ᵗ/ᴿᶜ',    col:'#f87171'},
+    {tx:'',col:''},
+    {tx:'시상수',                 col:'rgba(255,255,255,0.6)',sm:true},
+    {tx:'τ = RC = '+tau.toFixed(2)+'s',col:'#fbbf24'},
+  ];
+  let ey=22;
+  eqLines.forEach(ln=>{
+    if(!ln.tx){ey+=9;return;}
+    ctx.font=ln.sm?'12px sans-serif':'bold 14px monospace';
+    ctx.fillStyle=ln.col;ctx.textAlign='left';ctx.textBaseline='top';ctx.fillText(ln.tx,8,ey);
+    ey+=ln.sm?18:30;
+  });
+
+  const GX=176,GY=26,GW=W-GX-20,GH=H-66;
+  ctx.strokeStyle='rgba(255,255,255,0.4)';ctx.lineWidth=1.5;
+  ctx.beginPath();ctx.moveTo(GX,GY);ctx.lineTo(GX,GY+GH);ctx.lineTo(GX+GW,GY+GH);ctx.stroke();
+
+  const nSec=6;
+  ctx.strokeStyle='rgba(255,255,255,0.06)';ctx.lineWidth=1;
+  for(let i=0;i<=nSec;i++){
+    const gx=GX+i/nSec*GW;
+    if(i>0){ctx.beginPath();ctx.moveTo(gx,GY);ctx.lineTo(gx,GY+GH);ctx.stroke();}
+    ctx.fillStyle='rgba(255,255,255,0.6)';ctx.font='10px sans-serif';ctx.textAlign='center';
+    ctx.fillText(i+'s',gx,GY+GH+12);
+    ctx.fillStyle='rgba(255,255,255,0.28)';ctx.font='9px sans-serif';
+    ctx.fillText((i/tau).toFixed(1)+'τ',gx,GY+GH+24);
+  }
+  ctx.textAlign='right';
+  for(let i=0;i<=5;i++){
+    const gy=GY+GH-i*GH/5;
+    if(i>0){ctx.beginPath();ctx.moveTo(GX,gy);ctx.lineTo(GX+GW,gy);ctx.strokeStyle='rgba(255,255,255,0.06)';ctx.stroke();}
+    ctx.fillStyle='rgba(255,255,255,0.45)';ctx.font='10px sans-serif';ctx.fillText((i*0.2).toFixed(1),GX-5,gy+3);
+  }
+  ctx.save();ctx.translate(GX-36,GY+GH/2);ctx.rotate(-Math.PI/2);
+  ctx.fillStyle='rgba(255,255,255,0.4)';ctx.font='11px sans-serif';ctx.textAlign='center';
+  ctx.fillText('q(t) / Q_max',0,0);ctx.restore();
+  ctx.fillStyle='rgba(255,255,255,0.4)';ctx.font='11px sans-serif';ctx.textAlign='center';
+  ctx.fillText('시간 (초, s)',GX+GW/2,GY+GH+38);
+
+  const oneSecX=GX+GW/nSec;
+  ctx.save();ctx.strokeStyle='rgba(255,255,255,0.32)';ctx.lineWidth=1.2;ctx.setLineDash([4,4]);
+  ctx.beginPath();ctx.moveTo(oneSecX,GY);ctx.lineTo(oneSecX,GY+GH);ctx.stroke();ctx.restore();
+  ctx.fillStyle='rgba(255,255,255,0.5)';ctx.font='bold 10px sans-serif';ctx.textAlign='center';
+  ctx.fillText('1s',oneSecX,GY+8);
+
+  const tauSecX=GX+(tau/X_MAX_S)*GW;
+  if(tauSecX>GX&&tauSecX<GX+GW){
+    ctx.save();ctx.strokeStyle='#fbbf24';ctx.lineWidth=1.4;ctx.setLineDash([5,4]);
+    ctx.beginPath();ctx.moveTo(tauSecX,GY);ctx.lineTo(tauSecX,GY+GH);ctx.stroke();ctx.restore();
+    ctx.fillStyle='#fbbf24';ctx.font='bold 10px sans-serif';ctx.textAlign='center';
+    ctx.fillText('τ='+tau.toFixed(1)+'s',tauSecX,GY+8);
+  }
+
+  const steps=500;
+  const drawnSec=Math.min(t*1.2,X_MAX_S);
+  function plotSec(fn,color,upTo,alpha){
+    ctx.save();ctx.strokeStyle=color;ctx.lineWidth=2.8;ctx.globalAlpha=alpha??1;
+    ctx.beginPath();let go=false;
+    for(let s=0;s<=steps;s++){
+      const ts=s/steps*X_MAX_S;
+      if(upTo!==undefined&&ts>upTo)break;
+      const q=Math.max(0,Math.min(1,fn(ts)));
+      const px=GX+ts/X_MAX_S*GW,py=GY+GH-q*GH;
+      if(!go){ctx.moveTo(px,py);go=true;}else ctx.lineTo(px,py);
+    }
+    ctx.stroke();ctx.restore();
+  }
+  const cFn=ts=>1-Math.exp(-ts/tau);
+  const dFn=ts=>Math.exp(-ts/tau);
+  plotSec(cFn,'#4ade80',undefined,0.12);
+  plotSec(dFn,'#f87171',undefined,0.12);
+  plotSec(cFn,'#4ade80',drawnSec);
+  plotSec(dFn,'#f87171',drawnSec);
+
+  if(tau<=X_MAX_S&&tauSecX>GX&&tauSecX<GX+GW){
+    const d63y=GY+GH-(1-Math.exp(-1))*GH;
+    const d36y=GY+GH-Math.exp(-1)*GH;
+    ctx.fillStyle='#4ade80';ctx.beginPath();ctx.arc(tauSecX,d63y,4,0,Math.PI*2);ctx.fill();
+    ctx.fillStyle='#86efac';ctx.font='10px sans-serif';ctx.textAlign='left';ctx.fillText('63.2%',tauSecX+6,d63y+3);
+    ctx.fillStyle='#f87171';ctx.beginPath();ctx.arc(tauSecX,d36y,4,0,Math.PI*2);ctx.fill();
+    ctx.fillStyle='#fca5a5';ctx.font='10px sans-serif';ctx.fillText('36.8%',tauSecX+6,d36y+3);
+  }
+
+  const speedMsg=tau<0.8?'작은 τ → 급격한 충·방전 (전기차 인버터)':tau>2.0?'큰 τ → 완만한 충·방전':'';
+  if(speedMsg){
+    ctx.fillStyle=tau<0.8?'#f87171':'#60a5fa';
+    ctx.font='bold 11px sans-serif';ctx.textAlign='center';
+    ctx.fillText(speedMsg,GX+GW/2,GY+GH+50);
+  }
+  ftxt('τ='+tau.toFixed(1)+'s','rgba(255,255,255,0.26)',GX,H-9,'left',11);
+}
+
+function ftxt(txt,col,x,y,align,sz,bold){
+  ctx.fillStyle=col;
+  ctx.font=(bold?'bold ':'')+sz+'px '+(bold?'monospace':'sans-serif');
+  ctx.textAlign=align||'left';ctx.textBaseline='top';ctx.fillText(txt,x,y);
+}
+
+draw();
+})();
+</script>
+</body>
+</html>
